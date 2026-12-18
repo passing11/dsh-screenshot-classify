@@ -73,7 +73,7 @@ through the host's own multimodal model, **local rule-based classification** int
 ## 环境要求
 
 - **Windows**（依赖系统自带 PowerShell 5.1 + WinForms）
-- **DSH 0.1.7 ~ 0.2.x**（设置页依赖 `configForms`；更早的 DSH 上采集照用、设置页不出现）
+- **DSH 0.1.7 ~ 0.3.x**（设置页依赖 `configForms`；更早的 DSH 上采集照用、设置页不出现）
 - **宿主大模型 OCR**：需要 DSH 已加载 `llm` + `attachments` 服务，且候选模型在目录里声明了
   `inputModalities: [text, image]`。不满足就报错并列出试过的候选，**不再有外部回落**
 - Obsidian 库（或任意本地 markdown 目录）
@@ -91,7 +91,7 @@ dsh plugin --profile desktop add /path/to/dsh-screenshot-classify
 
 # 方式三：打包后再装
 npm pack
-dsh plugin --profile desktop add ./dsh-screenshot-classify-0.4.0.tgz
+dsh plugin --profile desktop add ./dsh-screenshot-classify-0.4.2.tgz
 ```
 
 装完**重启 DSH**（不是刷新页面），然后：

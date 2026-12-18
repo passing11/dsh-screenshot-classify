@@ -649,6 +649,17 @@ export function apply(ctx, input = {}) {
       },
     ];
 
+    /**
+     * 0.3.0 起 webserver 路由默认要求认证（auth: "required"），
+     * 认证凭据是绑定在 Host 上的签名 Cookie。宿主侧 fetch 不会自动带 Cookie，
+     * 所以刷新其他 provider 插件路由时，把前端这次请求的 Cookie 原样转发过去。
+     * 0.2.2 没有这条门槛，带不带都行；有就带。
+     */
+    const cookieOf = (req) => {
+      const raw = req?.headers?.cookie;
+      return typeof raw === "string" && raw.length > 0 ? raw : null;
+    };
+
     /** 单次刷新请求的超时。上游拉目录通常一两秒,30 秒是「这家不通」的判定线。 */
     const REFRESH_TIMEOUT_MS = 30000;
 
@@ -685,7 +696,7 @@ export function apply(ctx, input = {}) {
     };
 
     /** 让一个 provider 插件去上游重拉它的模型表。失败也返回结果对象,不抛。 */
-    const refreshOne = async (target, region, base) => {
+    const refreshOne = async (target, region, base, cookie) => {
       const provider = target.providers[region];
       if (!base) {
         return { plugin: target.plugin, region, provider, status: "fail", ms: 0, reason: "拿不到本站 origin" };
@@ -696,7 +707,9 @@ export function apply(ctx, input = {}) {
       timer.unref?.();
       const started = Date.now();
       try {
-        const resp = await fetch(url, { method: "POST", headers: { accept: "application/json" }, signal: ac.signal });
+        const headers = { accept: "application/json" };
+        if (cookie) headers.cookie = cookie;
+        const resp = await fetch(url, { method: "POST", headers, signal: ac.signal });
         const ms = Date.now() - started;
         const text = await resp.text();
         let body = null;
@@ -747,12 +760,12 @@ export function apply(ctx, input = {}) {
      * 再调 catalog() —— 那时 listModels() 才是新表。反过来做等于把旧表
      * 再念一遍,用户点了刷新却什么都没变,还以为按钮坏了。
      */
-    const refreshAll = async (base) => {
+    const refreshAll = async (base, cookie) => {
       const jobs = [];
       for (const target of REFRESH_TARGETS) {
         for (const region of target.regions) jobs.push({ target, region });
       }
-      const results = await mapLimit(jobs, 2, (j) => refreshOne(j.target, j.region, base));
+      const results = await mapLimit(jobs, 2, (j) => refreshOne(j.target, j.region, base, cookie));
       const fresh = await catalog();
       return {
         ...fresh,
@@ -769,13 +782,29 @@ export function apply(ctx, input = {}) {
       };
     };
 
+    /**
+     * 0.3.0 的 webserver 路由缺省就是 auth:"required"（必须带签名 Cookie 的 owner peer）。
+     * 三条路由都显式写出来，避免把策略交给宿主默认值的变化；
+     * 0.2.2 会忽略 auth 字段，handler 只收 (req, res)——所以 peer 只能是可选的。
+     * 三次注册共用这一个守卫：0.3.0 拿到 peer 但不是 owner（例如远端 peer）就 403，
+     * 0.2.2 拿不到 peer（undefined）时放行，保持旧行为。
+     */
+    const ownerGuard = (res, peer) => {
+      if (peer === undefined) return false;
+      if (peer?.principal?.kind === "owner") return false;
+      json(res, 403, { error: "owner access required" });
+      return true;
+    };
+
     // 三条路由各自显式 register(不抽 helper):路径字面量与 kind:"exact" 同行,
     // 静态检查能直接看出注册了几个端点。
     const disposeModels = webCtx.effect(() => {
       const dispose = webCtx.webServer.register({
         kind: "exact",
         path: "/plugins/dsh-screenshot-classify/models",
-        handler: async (req, res) => {
+        auth: "required",
+        handler: async (req, res, peer) => {
+          if (ownerGuard(res, peer)) return;
           if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
           json(res, 200, await catalog());
         },
@@ -787,7 +816,9 @@ export function apply(ctx, input = {}) {
       const dispose = webCtx.webServer.register({
         kind: "exact",
         path: "/plugins/dsh-screenshot-classify/probe",
-        handler: async (req, res) => {
+        auth: "required",
+        handler: async (req, res, peer) => {
+          if (ownerGuard(res, peer)) return;
           if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
           const q = new URL(req.url ?? "", "http://localhost").searchParams;
           json(res, 200, await probe((q.get("provider") ?? "").trim(), (q.get("model") ?? "").trim()));
@@ -800,12 +831,14 @@ export function apply(ctx, input = {}) {
       const dispose = webCtx.webServer.register({
         kind: "exact",
         path: "/plugins/dsh-screenshot-classify/refresh",
-        handler: async (req, res) => {
+        auth: "required",
+        handler: async (req, res, peer) => {
+          if (ownerGuard(res, peer)) return;
           // POST 而不是 GET:这个端点有副作用(会推动各 provider 去上游重拉并写回
           // 自己的设置),不该被浏览器预取或缓存的 GET 顺手触发。
           if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
           try {
-            json(res, 200, await refreshAll(originOf(req)));
+            json(res, 200, await refreshAll(originOf(req), cookieOf(req)));
           } catch (err) {
             json(res, 200, { providers: [], error: String(err?.message ?? err) });
           }

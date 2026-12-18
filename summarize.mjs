@@ -151,9 +151,11 @@ async function summarizeWithHost(config, text, host) {
     const raw = await streamText(llm, {
       provider: route.provider,
       model: route.model,
+      // DSH 0.3.0 起一次性的 system 提示改走 GenerateOptions.system，
+      // system 角色消息只留给会话循环自己拼的历史；这里两边(0.2.x/0.3.x)都认。
+      system: SUMMARY_PROMPT,
       messages: [
-        { role: 'system', content: SUMMARY_PROMPT },
-        { role: 'user', content: `截图里的文字：\n${clipped}` },
+        { role: 'user', content: [{ type: 'text', text: `截图里的文字：\n${clipped}` }] },
       ],
       ...(effort === undefined ? {} : { reasoningEffort: effort }),
       maxTokens: 400,

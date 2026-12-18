@@ -2,6 +2,42 @@
 
 本项目沿用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的写法。
 
+## [0.4.2] - 2026-12-18
+
+适配 DeepSeek Harness 0.3.0，同时保持与 0.1.x ~ 0.2.x 的兼容。
+
+### 适配
+
+- **兼容门禁 `engines.dsh` 扩到 0.3.0**。0.3.0 起 `engines.dsh` 一旦存在就是唯一判据，
+  用 `semver.satisfies(..., { includePrerelease: true })` 判定；范围写成
+  `>=0.0.1-rc.1 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`，0.3.0-rc / 0.3.0 正式版都能过门，
+  0.4 不放进来。`peerDependencies["@deepseek-ai/dsh-tools"]` 同步加上 0.3.x 一段。
+
+- **摘要的 system 提示改走 `GenerateOptions.system`**。0.3.0 的 `dsh-llm` 把一次性
+  system 提示作为顶层字段（`system?: string`）交给适配器，不再往 `messages` 里塞
+  `role: "system"`；user 消息的 `content` 也统一成 `ContentBlock[]`
+  （`[{ type: "text", text }]`）。0.2.2 的 `GenerateOptions` 本来就有同样的字段，
+  两边都认，旧运行时行为不变。
+
+- **web 路由显式声明 `auth: "required"`**。0.3.0 的 webserver 路由缺省就要求认证
+  （signature Cookie 绑定的 owner peer）；三条精确路由
+  (`/plugins/dsh-screenshot-classify/models`、`/probe`、`/refresh`) 各自写明策略，
+  不依赖宿主默认值的变化。0.3.0 下 handler 会收到第三个参数 `peer`：principal 不是
+  `owner` 的一律 403；0.2.2 只传 `(req, res)`，`peer === undefined` 时放行、行为不变。
+
+- **刷新模型列表时转发 Cookie**。0.3.0 的认证凭据是签名 Cookie，而宿主侧 `fetch`
+  （Node 原生）不会自动带上它；`/refresh` 把前端请求的 `Cookie` 头原样转给各
+  provider 插件的 `/models/refresh` 路由，否则 0.3.0 上刷新会因未认证被拒。
+
+### 测试
+
+- 新增 `test/test-dsh030-compat.mjs`：钉住兼容门禁（直接拿 0.3.0 的
+  `evaluatePluginCompatibility` 复判）、摘要请求形状（顶层 `system` + 单个 user
+  text block、无 system 消息）、三条路由的 `auth: "required"` / owner 守卫 /
+  `peer === undefined` 的 0.2.2 兼容路径，以及刷新请求的 Cookie 转发。本机有
+  0.3.0 参考包时还会用真实 `parseDshClient`、`defineTool` 复判清单与三个工具的
+  形状；没有参考包时该段自动跳过。
+
 ## [0.4.1] - 2026-11-17
 
 让设置页能主动去上游重拉模型表 —— 之前那份是启动时的快照。
